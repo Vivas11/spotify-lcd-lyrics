@@ -57,7 +57,7 @@ Al encender, la pantalla muestra `LCD Lyrics / Esperando PC...`.
 
 Descarga el archivo de tu sistema desde [Releases](../../releases):
 
-- **Windows:** `spotify-lcd-lyrics-vX.Y.Z-windows-x64.zip`. Descomprímelo y ejecuta `lcd-lyrics.exe`.
+- **Windows:** `spotify-lcd-lyrics-vX.Y.Z-windows-x64.zip`. Descomprímelo en una carpeta fija (por ejemplo `C:\Programas\lcd-lyrics`) y ejecuta `lcd-lyrics.exe`.
 - **Linux:** `spotify-lcd-lyrics-vX.Y.Z-linux-x64.tar.gz`:
 
   ```sh
@@ -91,8 +91,25 @@ lcd-lyrics [opciones]
   --player NOMBRE     reproductor a leer (por defecto: spotify)
   --no-lcd            muestra la letra en la consola, sin Arduino
   --list-ports        lista los puertos serie y sale
+  --autostart         arranca oculto al iniciar sesión (se activa al abrir Spotify)
+  --no-autostart      quita el arranque automático
+  --log ARCHIVO       escribe los mensajes en un archivo
   -V, --version
 ```
+
+### Arrancar solo al abrir Spotify
+
+```sh
+lcd-lyrics --autostart          # puedes añadir --port / --offset y se recuerdan
+lcd-lyrics --no-autostart       # para quitarlo
+```
+
+Con esto, `lcd-lyrics` arranca oculto cada vez que inicias sesión y se queda esperando sin usar el puerto. **Cuando abres Spotify**, se conecta al Arduino y muestra la letra. **Cuando cierras Spotify**, apaga la luz del LCD y suelta el puerto, para que puedas usar el Arduino IDE.
+
+- En Windows se registra en el inicio de sesión del usuario y usa `lcd-lyrics-bg.exe`, la versión sin ventana. Lo puedes desactivar también desde *Administrador de tareas → Aplicaciones de inicio*.
+- En Linux crea `~/.config/autostart/spotify-lcd-lyrics.desktop`.
+- Los mensajes quedan en `%LOCALAPPDATA%\spotify-lcd-lyrics\lcd-lyrics.log` en Windows, y en `~/.cache/spotify-lcd-lyrics/lcd-lyrics.log` en Linux.
+- Solo puede correr una copia a la vez. Si ya hay una en segundo plano, abrir otra muestra un aviso.
 
 Mientras `lcd-lyrics` usa el puerto, el Monitor Serie del Arduino IDE tiene que estar cerrado. Lo mismo al revés: para cargar otro sketch, primero cierra `lcd-lyrics`.
 

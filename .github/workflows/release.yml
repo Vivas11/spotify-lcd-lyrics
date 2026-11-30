@@ -46,10 +46,14 @@ jobs:
           python -m PyInstaller --onefile --console --name lcd-lyrics --paths src $EXTRA \
             --noconfirm src/lcd_lyrics/__main__.py
           ./dist/${{ matrix.exe }} --version
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            # Version sin ventana para el arranque automatico
+            python -m PyInstaller --onefile --noconsole --name lcd-lyrics-bg --paths src $EXTRA               --noconfirm src/lcd_lyrics/__main__.py
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: app-${{ matrix.name }}
-          path: dist/${{ matrix.exe }}
+          path: dist/*
 
   firmware:
     runs-on: ubuntu-latest

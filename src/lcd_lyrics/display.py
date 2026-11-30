@@ -49,6 +49,9 @@ class Display:
     def show(self, top: str, bottom: str) -> None:
         raise NotImplementedError
 
+    def sleep(self) -> None:
+        """Spotify se cerro: apagar la pantalla y soltar el puerto."""
+
     def close(self) -> None:
         pass
 
@@ -62,6 +65,11 @@ class ConsoleDisplay(Display):
             return
         self._last = (top, bottom)
         print(f"| {top}\n| {bottom}\n", flush=True)
+
+    def sleep(self) -> None:
+        if self._last != "sleep":
+            self._last = "sleep"
+            print("(Spotify cerrado: pantalla apagada)\n", flush=True)
 
 
 class SerialDisplay(Display):
@@ -114,6 +122,17 @@ class SerialDisplay(Display):
         except (serial.SerialException, OSError):
             print("Se perdio la conexion con el Arduino", file=sys.stderr, flush=True)
             self.close()
+
+    def sleep(self) -> None:
+        if not self._ser:
+            return
+        try:
+            self._ser.write(b"0Spotify cerrado\n1\nL0\n")
+            self._ser.flush()
+        except (serial.SerialException, OSError):
+            pass
+        print("Spotify cerrado: LCD apagado y puerto liberado", flush=True)
+        self.close()
 
     def close(self) -> None:
         if self._ser:

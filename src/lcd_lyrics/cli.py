@@ -9,11 +9,29 @@ import time
 import requests
 from serial.tools import list_ports
 
-from . import __version__, lyrics as lyr
+from . import __version__, autostart, lyrics as lyr
 from .display import ConsoleDisplay, Display, SerialDisplay
 from .player import PlayerState, Track, create_player
 
-POLL = 0.1  # segundos entre lecturas
+POLL = 0.1        # segundos entre lecturas con Spotify abierto
+IDLE_POLL = 2.0   # segundos entre lecturas con Spotify cerrado
+IDLE_AFTER = 5.0  # segundos sin Spotify antes de apagar el LCD
+LOCK_PORT = 47821  # puerto local usado solo para evitar dos copias a la vez
+
+
+def single_instance():
+    """Devuelve un socket que hay que mantener vivo, o None si ya hay otra copia."""
+    import socket
+
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    if sys.platform == "win32":
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+    try:
+        s.bind(("127.0.0.1", LOCK_PORT))
+    except OSError:
+        s.close()
+        return None
+    return s
 
 
 class LyricsCache:
@@ -75,7 +93,8 @@ def run(player_name: str, display: Display, offset: float) -> None:
     player = create_player(player_name)
     cache = LyricsCache()
     last_key = None
-    print("Leyendo Spotify... (Ctrl+C para salir)", flush=True)
+    last_seen = None  # ultima vez que Spotify estaba abierto
+    print("Esperando a Spotify... (Ctrl+C para salir)", flush=True)
     try:
         while True:
             try:
@@ -83,8 +102,18 @@ def run(player_name: str, display: Display, offset: float) -> None:
             except Exception as e:  # el reproductor puede cerrarse en cualquier momento
                 print(f"Error leyendo el reproductor: {e}", file=sys.stderr, flush=True)
                 state = None
-            lyrics = cache.get(state.track) if state else None
-            if state and state.track.key != last_key:
+            now = time.monotonic()
+            if state is None:
+                # Sin Spotify no se toca el puerto; si se acaba de cerrar, se apaga el LCD.
+                if last_seen is not None and now - last_seen > IDLE_AFTER:
+                    display.sleep()
+                    last_seen = None
+                    last_key = None
+                time.sleep(IDLE_POLL if last_seen is None else POLL)
+                continue
+            last_seen = now
+            lyrics = cache.get(state.track)
+            if state.track.key != last_key:
                 last_key = state.track.key
                 print(f"Sonando: {state.track.artist} - {state.track.title}", flush=True)
             display.show(*render(state, lyrics, offset))
@@ -108,19 +137,58 @@ def main(argv: list[str] | None = None) -> None:
                     help="reproductor a leer (por defecto spotify)")
     ap.add_argument("--no-lcd", action="store_true", help="mostrar en la consola en vez de en el LCD")
     ap.add_argument("--list-ports", action="store_true", help="listar puertos serie y salir")
+    ap.add_argument("--autostart", action="store_true",
+                    help="arrancar oculto al iniciar sesion (se activa solo al abrir Spotify)")
+    ap.add_argument("--no-autostart", action="store_true", help="quitar el arranque automatico")
+    ap.add_argument("--log", metavar="ARCHIVO", help="escribir los mensajes en un archivo")
     ap.add_argument("-V", "--version", action="version", version=f"%(prog)s {__version__}")
     args = ap.parse_args(argv)
 
-    if sys.stdout and hasattr(sys.stdout, "reconfigure"):
+    if args.log:
+        f = open(args.log, "w", encoding="utf-8", buffering=1)
+        sys.stdout = sys.stderr = f
+    elif sys.stdout and hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(errors="replace")
 
     if args.list_ports:
         for p in list_ports.comports():
             print(f"{p.device}\t{p.description}")
         return
+    if args.no_autostart:
+        print(autostart.uninstall())
+        return
+    if args.autostart:
+        extra = []
+        if args.port:
+            extra += ["--port", args.port]
+        if args.offset:
+            extra += ["--offset", str(args.offset)]
+        if args.player != "spotify":
+            extra += ["--player", args.player]
+        if single_instance_running():
+            print("Ya hay una copia corriendo; se usara el arranque automatico desde el proximo inicio.")
+            print(autostart.install(extra, start_now=False))
+        else:
+            print(autostart.install(extra))
+        print(f"Registro de mensajes: {autostart.default_log()}")
+        return
+
+    lock = single_instance()
+    if lock is None:
+        print("lcd-lyrics ya esta corriendo (quizas en segundo plano). Cierra la otra copia primero.",
+              file=sys.stderr)
+        sys.exit(1)
 
     display = ConsoleDisplay() if args.no_lcd else SerialDisplay(args.port)
     run(args.player, display, args.offset)
+
+
+def single_instance_running() -> bool:
+    s = single_instance()
+    if s is None:
+        return True
+    s.close()
+    return False
 
 
 if __name__ == "__main__":

@@ -30,9 +30,16 @@ class PlayerState:
     playing: bool
 
 
+COMMANDS = ("toggle", "next", "previous")
+
+
 class Player:
     def poll(self) -> PlayerState | None:
         raise NotImplementedError
+
+    def command(self, action: str) -> bool:
+        """Controla el reproductor: 'toggle' (play/pausa), 'next' o 'previous'."""
+        return False
 
     def close(self) -> None:
         pass
@@ -100,6 +107,18 @@ class WindowsPlayer(Player):
         if track.duration:
             pos = min(pos, track.duration)
         return PlayerState(track, max(pos, 0.0), playing)
+
+    def command(self, action: str) -> bool:
+        session = self._session()
+        if session is None:
+            return False
+        call = {
+            "toggle": session.try_toggle_play_pause_async,
+            "next": session.try_skip_next_async,
+            "previous": session.try_skip_previous_async,
+        }[action]
+        self._props_cache = None  # que se lea enseguida la cancion nueva
+        return bool(self._loop.run_until_complete(call()))
 
     def close(self) -> None:
         self._loop.close()
@@ -179,6 +198,19 @@ class LinuxPlayer(Player):
         if track.duration:
             pos = min(pos, track.duration)
         return PlayerState(track, max(pos, 0.0), playing)
+
+    def command(self, action: str) -> bool:
+        from jeepney import DBusErrorResponse
+
+        method = {"toggle": "PlayPause", "next": "Next", "previous": "Previous"}[action]
+        try:
+            bus = self._bus_name()
+            if bus is None:
+                return False
+            self._call(bus, "org.mpris.MediaPlayer2.Player", method)
+            return True
+        except (DBusErrorResponse, TimeoutError):
+            return False
 
     def close(self) -> None:
         self._conn.close()

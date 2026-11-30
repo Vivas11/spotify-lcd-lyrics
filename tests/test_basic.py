@@ -50,6 +50,9 @@ def test_run_sleeps_display_when_spotify_closes(monkeypatch):
         def sleep(self):
             self.calls.append("sleep")
 
+        def read_keys(self):
+            return []
+
         def close(self):
             pass
 
@@ -83,3 +86,53 @@ def test_modo_una_ajusta_la_linea_a_las_dos_filas():
     assert render(st(19.5), lyr, 0) == pages[1]
     for t in [x / 10 for x in range(100, 300)]:
         assert all(len(r) <= 16 for r in render(st(t), lyr, 0))
+
+
+def test_barra_de_progreso():
+    from lcd_lyrics.layout import progress_bar
+
+    assert progress_bar(0) == ""
+    assert progress_bar(1) == "\xff" * 16
+    assert progress_bar(0.5) == "\xff" * 8
+    assert progress_bar(0.5 + 2 / 80) == "\xff" * 8 + "\x05"
+    st = PlayerState(Track("T", "A", "", 200), 83, True)
+    top, bottom = render(st, None, 0, "progreso")
+    assert top.strip() == "> 1:23 / 3:20"
+    assert len(bottom) <= 16
+
+
+def test_teclas_cambian_modo_ajuste_y_controlan_spotify(monkeypatch, tmp_path):
+    import lcd_lyrics.cli as cli
+
+    monkeypatch.setattr(cli, "_settings_path", lambda: tmp_path / "s.json")
+
+    class P:
+        def __init__(self):
+            self.cmds = []
+
+        def command(self, a):
+            self.cmds.append(a)
+            return True
+
+    class D:
+        light = None
+
+        def backlight(self, on):
+            self.light = on
+
+    p, d = P(), D()
+    c = cli.Controller(p, d, "una", 0.0, 0.0)
+    assert c.handle("3")[1].strip() == "Cancion/artista" and c.mode == "info"
+    c.handle("A")
+    assert c.mode == "progreso"
+    c.handle("9"); c.handle("9"); c.handle("7")
+    assert c.offset == 0.25
+    c.handle("8")
+    assert c.offset == 0.0
+    c.handle("5"); c.handle("6"); c.handle("4")
+    assert p.cmds == ["toggle", "next", "previous"]
+    assert c.handle("B") is None and d.light is False
+    assert c.handle("B")[0].strip() == "Luz encendida" and d.light is True
+    assert c.handle("D") is None
+    # El modo y el ajuste se guardan para la proxima vez
+    assert cli.load_settings() == {"mode": "progreso", "offset": 0.0}

@@ -1,7 +1,8 @@
-"""Bucle principal: lee el reproductor, busca la letra y la manda al LCD."""
+"""Bucle principal: lee el reproductor, busca la letra, atiende el teclado y lo manda al LCD."""
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 import threading
 import time
@@ -10,16 +11,41 @@ import requests
 from serial.tools import list_ports
 
 from . import __version__, autostart, lyrics as lyr
-from .display import ConsoleDisplay, Display, SerialDisplay, to_lcd
-
-COLS = 16
-LAST_PAGE_SECONDS = 3.0  # duracion por pagina en la ultima linea de la cancion
+from .display import ConsoleDisplay, Display, SerialDisplay
+from .layout import center, fmt_time, paginate, progress_bar
 from .player import PlayerState, Track, create_player
 
-POLL = 0.1        # segundos entre lecturas con Spotify abierto
-IDLE_POLL = 2.0   # segundos entre lecturas con Spotify cerrado
-IDLE_AFTER = 5.0  # segundos sin Spotify antes de apagar el LCD
+POLL = 0.1         # segundos entre lecturas con Spotify abierto
+IDLE_POLL = 2.0    # segundos entre lecturas con Spotify cerrado
+IDLE_AFTER = 5.0   # segundos sin Spotify antes de apagar el LCD
 LOCK_PORT = 47821  # puerto local usado solo para evitar dos copias a la vez
+LAST_PAGE_SECONDS = 3.0  # duracion por pagina en la ultima linea de la cancion
+TOAST_SECONDS = 1.5      # cuanto se ven los avisos al pulsar una tecla
+OFFSET_STEP = 0.25
+
+# Modos de pantalla: nombre interno -> nombre que se ve en el LCD
+MODES = {
+    "una": "Letra",
+    "dos": "Letra + sigte.",
+    "info": "Cancion/artista",
+    "progreso": "Progreso",
+}
+
+# Teclado 4x4:   1 2 3 A  /  4 5 6 B  /  7 8 9 C  /  * 0 # D
+KEYMAP = {
+    "1": ("mode", "una"),
+    "2": ("mode", "dos"),
+    "3": ("mode", "info"),
+    "A": ("mode", "progreso"),
+    "4": ("player", "previous"),
+    "5": ("player", "toggle"),
+    "6": ("player", "next"),
+    "7": ("offset", -OFFSET_STEP),
+    "8": ("offset", 0),
+    "9": ("offset", +OFFSET_STEP),
+    "B": ("light", None),
+    "0": ("status", None),
+}
 
 
 def single_instance():
@@ -37,6 +63,36 @@ def single_instance():
     return s
 
 
+def single_instance_running() -> bool:
+    s = single_instance()
+    if s is None:
+        return True
+    s.close()
+    return False
+
+
+# ------------------------------------------------------------ ajustes ---
+def _settings_path():
+    return autostart.data_dir() / "settings.json"
+
+
+def load_settings() -> dict:
+    try:
+        return json.loads(_settings_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def save_settings(**values) -> None:
+    data = load_settings()
+    data.update(values)
+    try:
+        _settings_path().write_text(json.dumps(data), encoding="utf-8")
+    except OSError:
+        pass
+
+
+# ------------------------------------------------------------- letras ---
 class LyricsCache:
     """Descarga las letras en segundo plano para no congelar la pantalla."""
 
@@ -70,10 +126,21 @@ class LyricsCache:
             print(f"Letra de '{track.artist} - {track.title}': {what}", flush=True)
 
 
+# ------------------------------------------------------------ pantalla ---
 def render(state: PlayerState | None, lyrics, offset: float, mode: str = "una") -> tuple[str, str]:
     if state is None:
         return "Spotify no esta", "reproduciendo"
     t = state.track
+
+    if mode == "info":
+        return t.title, ("|| " if not state.playing else "") + t.artist
+    if mode == "progreso":
+        icon = ">" if state.playing else "||"
+        total = f" / {fmt_time(t.duration)}" if t.duration else ""
+        frac = state.position / t.duration if t.duration else 0
+        return center(f"{icon} {fmt_time(state.position)}{total}"), progress_bar(frac)
+
+    # Modos de letra
     if lyrics == "loading":
         return f"♪ {t.title}", "Buscando letra.."
     if not state.playing:
@@ -113,94 +180,52 @@ def render(state: PlayerState | None, lyrics, offset: float, mode: str = "una") 
     return pages[-1]
 
 
-def center(s: str) -> str:
-    return " " * ((COLS - len(s)) // 2) + s if s else ""
+# ------------------------------------------------------------- teclado ---
+class Controller:
+    """Lo que hace cada tecla. Devuelve un aviso corto para mostrar en el LCD."""
+
+    def __init__(self, player, display: Display, mode: str, offset: float, base_offset: float):
+        self.player = player
+        self.display = display
+        self.mode = mode
+        self.offset = offset
+        self.base_offset = base_offset
+        self.light = True
+
+    def handle(self, key: str) -> tuple[str, str] | None:
+        action = KEYMAP.get(key)
+        if action is None:
+            return None
+        kind, arg = action
+        if kind == "mode":
+            self.mode = arg
+            save_settings(mode=arg)
+            return center("Modo:"), center(MODES[arg])
+        if kind == "player":
+            ok = self.player.command(arg)
+            label = {"previous": "<< Anterior", "toggle": "Play / Pausa", "next": "Siguiente >>"}[arg]
+            return center(label), ("" if ok else center("(sin respuesta)"))
+        if kind == "offset":
+            self.offset = self.base_offset if arg == 0 else round(self.offset + arg, 2)
+            save_settings(offset=self.offset)
+            title = "Ajuste quitado" if arg == 0 else ("Letra antes" if arg > 0 else "Letra despues")
+            return center(title), center(f"{self.offset:+.2f} s")
+        if kind == "light":
+            self.light = not self.light
+            self.display.backlight(self.light)
+            return (center("Luz encendida"), "") if self.light else None
+        if kind == "status":
+            return center(MODES[self.mode]), center(f"ajuste {self.offset:+.2f} s")
+        return None
 
 
-def wrap(text: str) -> list[str]:
-    """Corta el texto en filas de 16 caracteres sin partir palabras."""
-    rows: list[str] = []
-    cur = ""
-    for word in to_lcd(text).split():
-        while len(word) > COLS:  # palabra demasiado larga: se parte
-            if cur:
-                rows.append(cur)
-                cur = ""
-            rows.append(word[:COLS])
-            word = word[COLS:]
-        if not cur:
-            cur = word
-        elif len(cur) + 1 + len(word) <= COLS:
-            cur += " " + word
-        else:
-            rows.append(cur)
-            cur = word
-    if cur:
-        rows.append(cur)
-    return rows or [""]
-
-
-def _two_rows(words: list[str]) -> tuple[str, str] | None:
-    """Reparte las palabras en dos filas lo mas parejas posible (None si no caben)."""
-    text = " ".join(words)
-    if len(text) <= COLS:
-        return text, ""
-    best = None
-    for k in range(1, len(words)):
-        a, b = " ".join(words[:k]), " ".join(words[k:])
-        if len(a) <= COLS and len(b) <= COLS:
-            score = max(len(a), len(b)) - (3 if a[-1] in _PUNCT else 0)
-            if best is None or score < best[0]:
-                best = (score, a, b)
-    return (best[1], best[2]) if best else None
-
-
-_PUNCT = ",.;:?!"
-
-
-def _split_even(words: list[str], n: int) -> list[list[str]]:
-    """Divide las palabras en n trozos de longitud parecida, cortando mejor tras una coma o punto."""
-    ends, acc = [], 0
-    for w in words:
-        acc += len(w) + 1
-        ends.append(acc)  # longitud acumulada hasta la palabra i
-    cuts, start = [], 0
-    for k in range(1, n):
-        target = ends[-1] * k / n
-        best = None
-        for i in range(start, len(words) - (n - k)):  # cortar despues de la palabra i
-            cost = abs(ends[i] - target) - (5 if words[i][-1] in _PUNCT else 0)
-            if best is None or cost < best[0]:
-                best = (cost, i)
-        cuts.append(best[1])
-        start = best[1] + 1
-    chunks, prev = [], 0
-    for c in cuts:
-        chunks.append(words[prev:c + 1])
-        prev = c + 1
-    chunks.append(words[prev:])
-    return chunks
-
-
-def paginate(text: str) -> list[tuple[str, str]]:
-    """Reparte la linea en pantallas de 2x16, cada una con sus filas centradas."""
-    words = []
-    for w in to_lcd(text).split():  # palabras de mas de 16 letras se parten
-        words += [w[k:k + COLS] for k in range(0, len(w), COLS)]
-    if not words:
-        return [("", "")]
-    n = max(1, -(-len(wrap(text)) // 2))
-    while n <= len(words):
-        pages = [_two_rows(c) for c in _split_even(words, n)]
-        if all(pages):
-            return [(center(a), center(b)) for a, b in pages]
-        n += 1
-    return [(center(w), "") for w in words]
-
-
-def run(player_name: str, display: Display, offset: float, mode: str = "una") -> None:
+def run(player_name: str, display: Display, offset: float, mode: str = "una",
+        base_offset: float | None = None) -> None:
     player = create_player(player_name)
     cache = LyricsCache()
+    ctrl = Controller(player, display, mode, offset, offset if base_offset is None else base_offset)
+    toast: tuple[str, str] | None = None
+    toast_until = 0.0
     last_key = None
     last_seen = None  # ultima vez que Spotify estaba abierto
     print("Esperando a Spotify... (Ctrl+C para salir)", flush=True)
@@ -221,11 +246,24 @@ def run(player_name: str, display: Display, offset: float, mode: str = "una") ->
                 time.sleep(IDLE_POLL if last_seen is None else POLL)
                 continue
             last_seen = now
+
+            for key in display.read_keys():
+                try:
+                    msg = ctrl.handle(key)
+                except Exception as e:
+                    print(f"Error con la tecla {key}: {e}", file=sys.stderr, flush=True)
+                    msg = None
+                if msg:
+                    toast, toast_until = msg, now + TOAST_SECONDS
+
             lyrics = cache.get(state.track)
             if state.track.key != last_key:
                 last_key = state.track.key
                 print(f"Sonando: {state.track.artist} - {state.track.title}", flush=True)
-            display.show(*render(state, lyrics, offset, mode))
+            if toast and now < toast_until:
+                display.show(*toast)
+            else:
+                display.show(*render(state, lyrics, ctrl.offset, ctrl.mode))
             time.sleep(POLL)
     except KeyboardInterrupt:
         pass
@@ -234,20 +272,41 @@ def run(player_name: str, display: Display, offset: float, mode: str = "una") ->
         player.close()
 
 
+def calibrate_keypad(port: str | None) -> None:
+    disp = SerialDisplay(port)
+    if not disp.connect():
+        sys.exit(1)
+    print("Mira el LCD y pulsa las teclas que te pide: 1, 2, 3, A, 4, 7 y *")
+    print("(tienes 30 segundos para cada tecla)")
+    result = disp.calibrate()
+    disp.close()
+    if result and result.startswith("KEYPAD OK"):
+        print(f"Teclado calibrado: {result[len('KEYPAD OK '):]}")
+        print("Queda guardado en el Arduino; no hace falta repetirlo.")
+    else:
+        print(f"La calibracion fallo ({result or 'sin respuesta'}). Prueba otra vez.", file=sys.stderr)
+        sys.exit(1)
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(
         prog="lcd-lyrics",
         description="Muestra la letra de lo que suena en Spotify en un LCD 16x2 conectado a un Arduino.",
+        epilog="Teclado 4x4: 1 letra, 2 letra + siguiente, 3 cancion/artista, A progreso, "
+               "4/5/6 anterior/play-pausa/siguiente, 7/9 atrasar/adelantar letra, 8 quitar ajuste, "
+               "B luz, 0 ver modo.",
     )
     ap.add_argument("-p", "--port", help="puerto serie del Arduino (COM3, /dev/ttyUSB0...). Por defecto se detecta")
-    ap.add_argument("-o", "--offset", type=float, default=0.0,
+    ap.add_argument("-o", "--offset", type=float, default=None,
                     help="adelanta (+) o atrasa (-) la letra, en segundos. Ej: --offset 0.5")
-    ap.add_argument("-m", "--mode", choices=["una", "dos"], default="una",
-                    help="una: la linea actual repartida en las dos filas (por defecto); "
-                         "dos: linea actual arriba y la siguiente abajo, con scroll")
+    ap.add_argument("-m", "--mode", choices=list(MODES), default=None,
+                    help="modo de pantalla al arrancar (por defecto el ultimo elegido con el teclado)")
     ap.add_argument("--player", default="spotify",
                     help="reproductor a leer (por defecto spotify)")
-    ap.add_argument("--no-lcd", action="store_true", help="mostrar en la consola en vez de en el LCD")
+    ap.add_argument("--no-lcd", action="store_true",
+                    help="mostrar en la consola en vez de en el LCD (en Windows, el teclado del PC hace de 4x4)")
+    ap.add_argument("--calibrar-teclado", action="store_true",
+                    help="averiguar a que pines esta conectado el teclado 4x4 y guardarlo en el Arduino")
     ap.add_argument("--list-ports", action="store_true", help="listar puertos serie y salir")
     ap.add_argument("--autostart", action="store_true",
                     help="arrancar oculto al iniciar sesion (se activa solo al abrir Spotify)")
@@ -273,9 +332,9 @@ def main(argv: list[str] | None = None) -> None:
         extra = []
         if args.port:
             extra += ["--port", args.port]
-        if args.offset:
+        if args.offset is not None:
             extra += ["--offset", str(args.offset)]
-        if args.mode != "una":
+        if args.mode:
             extra += ["--mode", args.mode]
         if args.player != "spotify":
             extra += ["--player", args.player]
@@ -293,16 +352,19 @@ def main(argv: list[str] | None = None) -> None:
               file=sys.stderr)
         sys.exit(1)
 
+    if args.calibrar_teclado:
+        calibrate_keypad(args.port)
+        return
+
+    saved = load_settings()
+    mode = args.mode or saved.get("mode", "una")
+    if mode not in MODES:
+        mode = "una"
+    base_offset = args.offset if args.offset is not None else 0.0
+    offset = args.offset if args.offset is not None else float(saved.get("offset", 0.0))
+
     display = ConsoleDisplay() if args.no_lcd else SerialDisplay(args.port)
-    run(args.player, display, args.offset, args.mode)
-
-
-def single_instance_running() -> bool:
-    s = single_instance()
-    if s is None:
-        return True
-    s.close()
-    return False
+    run(args.player, display, offset, mode, base_offset)
 
 
 if __name__ == "__main__":

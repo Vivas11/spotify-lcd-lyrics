@@ -174,7 +174,7 @@ Mientras `lcd-lyrics` usa el puerto, el Monitor Serie del Arduino IDE tiene que 
 
 | Problema | Solución |
 |----------|----------|
-| `Spotify no esta reproduciendo` | Usa la app de escritorio, no la web ni el móvil. En Windows, revisa que Spotify aparezca en el panel multimedia (el que sale al subir o bajar el volumen). |
+| Solo se ve el reloj aunque suene música | Usa la app de escritorio, no la web ni el móvil. En Windows, revisa que Spotify aparezca en el panel multimedia (el que sale al subir o bajar el volumen). |
 | `LCD no disponible` | Comprueba el cable USB. Indica el puerto a mano con `--port`. Cierra el Monitor Serie. |
 | La letra va desfasada | Usa `--offset 0.5` si va tarde, o `--offset -0.5` si va adelantada. |
 | Linux: la letra no sigue los saltos | Algunas versiones de Spotify para Linux siempre informan la posición `0`. En ese caso el programa lleva su propio reloj desde que empieza la canción, y no detecta los saltos dentro de ella. |

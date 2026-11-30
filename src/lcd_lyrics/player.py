@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import subprocess
 import sys
 import time
 from dataclasses import dataclass
@@ -40,6 +41,11 @@ class Player:
     def command(self, action: str) -> bool:
         """Controla el reproductor: 'toggle' (play/pausa), 'next' o 'previous'."""
         return False
+
+    def change_volume(self, delta: float) -> float | None:
+        """Sube/baja el volumen SOLO del reproductor (delta entre -1 y 1).
+        Devuelve el volumen nuevo (0..1) o None si no se pudo."""
+        return None
 
     def close(self) -> None:
         pass
@@ -119,6 +125,21 @@ class WindowsPlayer(Player):
         }[action]
         self._props_cache = None  # que se lea enseguida la cancion nueva
         return bool(self._loop.run_until_complete(call()))
+
+    def change_volume(self, delta: float) -> float | None:
+        # Volumen por aplicacion del mezclador de Windows (no toca el volumen general)
+        from pycaw.pycaw import AudioUtilities
+
+        new = None
+        for s in AudioUtilities.GetAllSessions():
+            if s.Process and self._name in s.Process.name().lower():
+                vol = s.SimpleAudioVolume
+                if new is None:
+                    new = min(1.0, max(0.0, round(vol.GetMasterVolume() + delta, 2)))
+                vol.SetMasterVolume(new, None)
+                if new > 0 and vol.GetMute():
+                    vol.SetMute(0, None)
+        return new
 
     def close(self) -> None:
         self._loop.close()
@@ -211,6 +232,54 @@ class LinuxPlayer(Player):
             return True
         except (DBusErrorResponse, TimeoutError):
             return False
+
+    def change_volume(self, delta: float) -> float | None:
+        new = self._mpris_volume(delta)
+        return new if new is not None else self._pulse_volume(delta)
+
+    def _mpris_volume(self, delta: float) -> float | None:
+        from jeepney import DBusErrorResponse
+
+        props = "org.freedesktop.DBus.Properties"
+        iface = "org.mpris.MediaPlayer2.Player"
+        try:
+            bus = self._bus_name()
+            if bus is None:
+                return None
+            ((_, cur),) = self._call(bus, props, "Get", "ss", (iface, "Volume"))
+            new = min(1.0, max(0.0, round(cur + delta, 2)))
+            self._call(bus, props, "Set", "ssv", (iface, "Volume", ("d", new)))
+            ((_, check),) = self._call(bus, props, "Get", "ss", (iface, "Volume"))
+            # Algunas versiones de Spotify ignoran el Volume de MPRIS
+            return new if abs(check - new) < 0.02 else None
+        except (DBusErrorResponse, TimeoutError, ValueError):
+            return None
+
+    def _pulse_volume(self, delta: float) -> float | None:
+        """Plan B: el volumen de la app en PulseAudio / PipeWire (pactl)."""
+        import json
+        import shutil
+
+        if not shutil.which("pactl"):
+            return None
+        try:
+            out = subprocess.run(["pactl", "-f", "json", "list", "sink-inputs"],
+                                 capture_output=True, text=True, timeout=3, check=True).stdout
+            new = None
+            for si in json.loads(out):
+                p = si.get("properties", {})
+                names = (p.get("application.name", "") + " " + p.get("application.process.binary", "")).lower()
+                if self._name not in names:
+                    continue
+                if new is None:
+                    chans = si.get("volume", {}).values()
+                    pcts = [int(str(c.get("value_percent", "100%")).rstrip("%")) for c in chans] or [100]
+                    new = min(1.0, max(0.0, round(max(pcts) / 100 + delta, 2)))
+                subprocess.run(["pactl", "set-sink-input-volume", str(si["index"]), f"{round(new * 100)}%"],
+                               timeout=3, check=True)
+            return new
+        except (subprocess.SubprocessError, OSError, ValueError, KeyError):
+            return None
 
     def close(self) -> None:
         self._conn.close()

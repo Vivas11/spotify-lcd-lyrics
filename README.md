@@ -115,9 +115,13 @@ lcd-lyrics [opciones]
 ├───┼───┼───┼───┤   8  Quitar el ajuste de la letra
 │ * │ 0 │ # │ D │   B  Encender / apagar la luz
 └───┴───┴───┴───┘   0  Ver el modo y el ajuste actuales
+                    C / D  Volumen de Spotify +5 % / −5 %
+                    # / *  Volumen de Spotify +20 % / −20 %
 ```
 
-Al pulsar una tecla, el LCD muestra durante 1,5 s qué cambió. El modo y el ajuste de la letra quedan guardados para la próxima vez. C, D, `*` y `#` están libres.
+Al pulsar una tecla, el LCD muestra durante 1,5 s qué cambió. El modo y el ajuste de la letra quedan guardados para la próxima vez.
+
+El volumen es **solo el de Spotify**: en Windows se cambia en el mezclador de volumen por aplicación, y en Linux por MPRIS o, si Spotify no lo admite, por PulseAudio/PipeWire (`pactl`). El volumen general del PC no cambia.
 
 **Calibración (una sola vez).** Así el programa averigua en qué pines está cada cable:
 

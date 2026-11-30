@@ -15,6 +15,7 @@ dependencies = [
     "winrt-runtime>=2.0; sys_platform == 'win32'",
     "winrt-Windows.Foundation>=2.0; sys_platform == 'win32'",
     "winrt-Windows.Media.Control>=2.0; sys_platform == 'win32'",
+    "pycaw>=20240210; sys_platform == 'win32'",
     "jeepney>=0.8; sys_platform == 'linux'",
 ]
 

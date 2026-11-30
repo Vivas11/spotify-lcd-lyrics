@@ -114,6 +114,12 @@ def test_teclas_cambian_modo_ajuste_y_controlan_spotify(monkeypatch, tmp_path):
             self.cmds.append(a)
             return True
 
+        vol = 0.5
+
+        def change_volume(self, d):
+            self.vol = min(1.0, max(0.0, round(self.vol + d, 2)))
+            return self.vol
+
     class D:
         light = None
 
@@ -133,6 +139,11 @@ def test_teclas_cambian_modo_ajuste_y_controlan_spotify(monkeypatch, tmp_path):
     assert p.cmds == ["toggle", "next", "previous"]
     assert c.handle("B") is None and d.light is False
     assert c.handle("B")[0].strip() == "Luz encendida" and d.light is True
-    assert c.handle("D") is None
+    top, bar = c.handle("C")
+    assert top.strip() == "Vol Spotify 55%" and p.vol == 0.55
+    c.handle("D"); c.handle("*")
+    assert p.vol == 0.3
+    c.handle("#"); c.handle("#"); c.handle("#")
+    assert p.vol == 0.9
     # El modo y el ajuste se guardan para la proxima vez
     assert cli.load_settings() == {"mode": "progreso", "offset": 0.0}

@@ -45,6 +45,11 @@ KEYMAP = {
     "9": ("offset", +OFFSET_STEP),
     "B": ("light", None),
     "0": ("status", None),
+    # Volumen solo de Spotify: C/D de a poco, # y * de a mucho
+    "C": ("volume", +0.05),
+    "D": ("volume", -0.05),
+    "#": ("volume", +0.20),
+    "*": ("volume", -0.20),
 }
 
 
@@ -214,6 +219,11 @@ class Controller:
             self.light = not self.light
             self.display.backlight(self.light)
             return (center("Luz encendida"), "") if self.light else None
+        if kind == "volume":
+            vol = self.player.change_volume(arg)
+            if vol is None:
+                return center("Volumen:"), center("no disponible")
+            return center(f"Vol Spotify {round(vol * 100)}%"), progress_bar(vol)
         if kind == "status":
             return center(MODES[self.mode]), center(f"ajuste {self.offset:+.2f} s")
         return None
@@ -294,7 +304,7 @@ def main(argv: list[str] | None = None) -> None:
         description="Muestra la letra de lo que suena en Spotify en un LCD 16x2 conectado a un Arduino.",
         epilog="Teclado 4x4: 1 letra, 2 letra + siguiente, 3 cancion/artista, A progreso, "
                "4/5/6 anterior/play-pausa/siguiente, 7/9 atrasar/adelantar letra, 8 quitar ajuste, "
-               "B luz, 0 ver modo.",
+               "B luz, 0 ver modo, C/D volumen de Spotify +/-5%%, #/* volumen +/-20%%.",
     )
     ap.add_argument("-p", "--port", help="puerto serie del Arduino (COM3, /dev/ttyUSB0...). Por defecto se detecta")
     ap.add_argument("-o", "--offset", type=float, default=None,

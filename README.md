@@ -12,6 +12,10 @@ Spotify (escritorio) ──► lcd-lyrics (PC) ──► USB ──► Arduino �
 - Si una línea no cabe en la pantalla, se divide en varias pantallas que avanzan al ritmo de la canción.
 - Con `--mode dos` se ve la forma anterior: la línea actual arriba y la siguiente abajo, con scroll.
 - Los tiempos salen del propio Spotify. Si adelantas, retrocedes o pausas, la letra sigue la canción.
+- **Karaoke:** la palabra que se está cantando aparece subrayada. Si LRCLIB tiene el tiempo de cada palabra, el subrayado va exacto; si no, se calcula repartiendo la línea.
+- **Reloj:** con Spotify cerrado, el LCD muestra la hora y la fecha.
+- Al cambiar de canción se ven el título y el artista durante 3 segundos.
+- Las letras se guardan en el PC (unos 2 KB por canción, como máximo 5000 canciones), así que las que ya sonaron aparecen al instante y sin internet.
 - Las tildes se muestran sin acento. La `ñ`, la `Ñ` y la nota musical `♪` son caracteres dibujados aparte.
 - **Japonés:** se muestra en katakana de media anchura, el que trae de fábrica la mayoría de estos LCD (ROM A00). Los kanji y el hiragana se cambian por su lectura usando el diccionario de [pykakasi](https://codeberg.org/miurahr/pykakasi), y cada palabra que empieza con kanji va separada por un espacio: `夜に駆ける` → `ﾖﾙﾆ ｶｹﾙ`. Si tu pantalla tiene la ROM europea (A02), en lugar de katakana verás otros símbolos.
 
@@ -101,6 +105,8 @@ lcd-lyrics [opciones]
   --autostart         arranca oculto al iniciar sesión (se activa al abrir Spotify)
   --no-autostart      quita el arranque automático
   --log ARCHIVO       escribe los mensajes en un archivo
+  --no-tray           sin icono en la bandeja del sistema
+  --no-cache          no guardar las letras en el PC
   -V, --version
 ```
 
@@ -120,6 +126,16 @@ lcd-lyrics [opciones]
                     # / *  Volumen de Spotify +20 % / −20 %
 ```
 
+**Manteniendo pulsado** (más de medio segundo):
+
+| Tecla | Qué hace |
+|-------|----------|
+| 4 / 6 | Retroceder / avanzar 10 s en la canción (se repite mientras la mantengas) |
+| 1 | Japonés en katakana ↔ romaji |
+| 2 | Activar / desactivar el subrayado de karaoke |
+| 0 | Ver el reloj |
+| 7, 9, C, D, # y * | Repiten su acción mientras las mantengas |
+
 Al pulsar una tecla, el LCD muestra durante 1,5 s qué cambió. El modo y el ajuste de la letra quedan guardados para la próxima vez.
 
 El volumen es **solo el de Spotify**: en Windows se cambia en el mezclador de volumen por aplicación, y en Linux por MPRIS o, si Spotify no lo admite, por PulseAudio/PipeWire (`pactl`). El volumen general del PC no cambia.
@@ -134,6 +150,10 @@ El LCD pide que pulses 1, 2, 3, A, 4, 7 y `*`. Con eso deduce las filas y las co
 
 Sin teclado también puedes probarlo: `lcd-lyrics --no-lcd` en Windows usa el teclado del PC (teclas 0-9, A-D).
 
+### Icono en la bandeja del sistema
+
+Junto al reloj de Windows aparece un icono con forma de pantalla LCD. Con clic derecho puedes ver qué está sonando, cambiar de modo, controlar Spotify, activar el karaoke, poner el japonés en romaji, encender o apagar la luz, **pausar** (suelta el puerto para usar el Arduino IDE), activar el arranque automático, ver el registro y **salir**. Para no mostrarlo, usa `--no-tray`.
+
 ### Arrancar solo al abrir Spotify
 
 ```sh
@@ -141,7 +161,7 @@ lcd-lyrics --autostart          # puedes añadir --port / --offset y se recuerda
 lcd-lyrics --no-autostart       # para quitarlo
 ```
 
-Con esto, `lcd-lyrics` arranca oculto cada vez que inicias sesión y se queda esperando sin usar el puerto. **Cuando abres Spotify**, se conecta al Arduino y muestra la letra. **Cuando cierras Spotify**, apaga la luz del LCD y suelta el puerto, para que puedas usar el Arduino IDE.
+Con esto, `lcd-lyrics` arranca oculto cada vez que inicias sesión. Mientras Spotify está cerrado, el LCD muestra el reloj. **Cuando abres Spotify**, aparece la letra. Para usar el Arduino IDE, elige **Pausar** en el icono de la bandeja: así se suelta el puerto.
 
 - En Windows se registra en el inicio de sesión del usuario y usa `lcd-lyrics-bg.exe`, la versión sin ventana. Lo puedes desactivar también desde *Administrador de tareas → Aplicaciones de inicio*.
 - En Linux crea `~/.config/autostart/spotify-lcd-lyrics.desktop`.
@@ -169,10 +189,11 @@ Mientras `lcd-lyrics` usa el puerto, el Monitor Serie del Arduino IDE tiene que 
 | `0<texto>` | Escribe en la fila de arriba (máx. 96 caracteres, con scroll) |
 | `1<texto>` | Escribe en la fila de abajo |
 | `L0` / `L1` | Apaga o enciende la luz de fondo |
+| `G<n><16 hex>` | Redefine el carácter propio `n` (0–7): 8 filas de 5 bits. Se usa para las letras subrayadas |
 | `C` | Calibra el teclado (el Arduino responde `KEYPAD OK rows=… cols=…`) |
 | `?` | El Arduino responde `LCDLYRICS READY` |
 
-El Arduino manda `K<tecla>` (por ejemplo, `K5`) cada vez que se pulsa una tecla del 4x4.
+El Arduino manda `P<tecla>` al pulsar, `H<tecla>` si se mantiene pulsada (a los 600 ms y luego cada 250 ms) y `R<tecla>` al soltar.
 
 Caracteres propios: `\x01` = ñ, `\x02` = ♪, `\x03` = Ñ, `\x04`–`\x07` = barra de 1/5 a 4/5, y `\xff` = bloque lleno.
 
@@ -192,4 +213,5 @@ git tag v0.1.0 && git push origin v0.1.0
 
 ## Licencia
 
-MIT
+MIT. El dibujo de los caracteres del LCD (`src/lcd_lyrics/font_a00.py`) viene de
+[wokwi-elements](https://github.com/wokwi/wokwi-elements), también con licencia MIT.

@@ -47,6 +47,10 @@ class Player:
         Devuelve el volumen nuevo (0..1) o None si no se pudo."""
         return None
 
+    def seek(self, delta: float) -> bool:
+        """Adelanta (+) o atrasa (-) la cancion, en segundos."""
+        return False
+
     def close(self) -> None:
         pass
 
@@ -125,6 +129,17 @@ class WindowsPlayer(Player):
         }[action]
         self._props_cache = None  # que se lea enseguida la cancion nueva
         return bool(self._loop.run_until_complete(call()))
+
+    def seek(self, delta: float) -> bool:
+        state = self.poll()
+        session = self._session()
+        if state is None or session is None:
+            return False
+        new = max(0.0, state.position + delta)
+        if state.track.duration:
+            new = min(new, max(state.track.duration - 1, 0))
+        ticks = int(new * 10_000_000)  # TimeSpan: unidades de 100 ns
+        return bool(self._loop.run_until_complete(session.try_change_playback_position_async(ticks)))
 
     def change_volume(self, delta: float) -> float | None:
         # Volumen por aplicacion del mezclador de Windows (no toca el volumen general)
@@ -229,6 +244,19 @@ class LinuxPlayer(Player):
             if bus is None:
                 return False
             self._call(bus, "org.mpris.MediaPlayer2.Player", method)
+            return True
+        except (DBusErrorResponse, TimeoutError):
+            return False
+
+    def seek(self, delta: float) -> bool:
+        from jeepney import DBusErrorResponse
+
+        try:
+            bus = self._bus_name()
+            if bus is None:
+                return False
+            self._call(bus, "org.mpris.MediaPlayer2.Player", "Seek", "x", (int(delta * 1_000_000),))
+            self._clock_pos = max(0.0, self._clock_pos + delta)  # por si la posicion viene rota
             return True
         except (DBusErrorResponse, TimeoutError):
             return False

@@ -55,31 +55,55 @@ def _kakasi():
     return pykakasi.kakasi()
 
 
-@functools.lru_cache(maxsize=4096)
+# "katakana" (lo que trae la ROM del LCD) o "romaji" (letras latinas)
+MODE = "katakana"
+SCRIPTS = ("katakana", "romaji")
+_ANY_KANA = re.compile(f"[{_KANJI}぀-ヿ]")
+
+
+def set_mode(mode: str) -> None:
+    global MODE
+    if mode in SCRIPTS:
+        MODE = mode
+
+
 def readings(text: str) -> str:
-    """Cambia kanji e hiragana por su lectura en katakana (anchura completa)."""
-    if not _NEEDS_READING.search(text):
+    """Cambia el japones por su lectura: en katakana (anchura completa) o en romaji."""
+    return _readings(text, MODE)
+
+
+@functools.lru_cache(maxsize=4096)
+def _readings(text: str, mode: str) -> str:
+    romaji = mode == "romaji"
+    if not (_ANY_KANA if romaji else _NEEDS_READING).search(text):
         return text
     for kanji, kana in _BEFORE.items():
         text = text.replace(kanji, kana)
     try:
-        items = _kakasi().convert(text)
+        kks = _kakasi()
+        items = kks.convert(text)
     except Exception:
         return text
     out = ""
     prev_kind = None
     for item in items:
-        orig, kana = item["orig"], item["kana"]
-        kana = _ALONE.get(orig, kana)
+        orig = item["orig"]
         if not _NEEDS_READING.search(orig) and not _KATAKANA.match(orig):
+            if romaji and out and orig[:1].isalnum() and not out[-1].isspace():
+                out += " "
             out += orig  # latin, numeros, espacios... tal cual
             prev_kind = None
             continue
+        if orig in _ALONE:
+            fixed = _ALONE[orig]
+            reading = "".join(i["hepburn"] for i in kks.convert(fixed)) if romaji else fixed
+        else:
+            reading = item["hepburn"] if romaji else item["kana"]
         kind = "kanji" if _STARTS_KANJI.match(orig) else ("kata" if _KATAKANA.match(orig) else "hira")
         # Palabra nueva: empieza por kanji, o katakana despues de otra cosa
         new_word = kind == "kanji" or (kind == "kata" and prev_kind not in (None, "kata"))
-        if new_word and out and not out[-1].isspace():
+        if (new_word or (romaji and prev_kind is None)) and out and not out[-1].isspace():
             out += " "
-        out += kana
+        out += reading
         prev_kind = kind
     return out

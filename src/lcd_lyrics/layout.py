@@ -89,6 +89,17 @@ def paginate(text: str) -> list[tuple[str, str]]:
     return [(center(w), "") for w in words]
 
 
+def char_positions(pages: list[tuple[str, str]]) -> list[tuple[int, int, int]]:
+    """(pagina, fila, columna) de cada letra visible, en orden de lectura."""
+    out = []
+    for p, rows in enumerate(pages):
+        for r, row in enumerate(rows):
+            for c, ch in enumerate(row):
+                if ch != " ":
+                    out.append((p, r, c))
+    return out
+
+
 def fmt_time(seconds: float) -> str:
     s = max(int(seconds), 0)
     return f"{s // 60}:{s % 60:02d}"

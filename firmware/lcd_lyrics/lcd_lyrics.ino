@@ -7,10 +7,13 @@
 // PC -> Arduino (115200 baudios), una orden por linea:
 //   0<texto>\n   -> fila de arriba      1<texto>\n -> fila de abajo
 //   L0\n / L1\n  -> apagar / encender la luz de fondo
+//   U<f><cc>\n   -> cursor subrayado en fila f, columna cc (karaoke). U-\n lo quita
+//   G<n><16 hex>\n -> redefinir el caracter propio n (0-7) con 8 filas de 5 bits
 //   C\n          -> calibrar el teclado
 //   ?\n          -> el Arduino responde "LCDLYRICS READY"
-// Arduino -> PC:
-//   K<tecla>\n   -> se pulso una tecla (0-9, A-D, *, #)
+// Arduino -> PC (tecla = 0-9, A-D, *, #):
+//   P<tecla>\n   -> se pulso      R<tecla>\n -> se solto
+//   H<tecla>\n   -> sigue pulsada (a los 600 ms y luego cada 250 ms)
 // Si el texto pasa de 16 caracteres, la fila hace scroll sola.
 // Caracteres propios: \x01 = ñ, \x02 = nota, \x03 = Ñ, \x04-\x07 = barra 1/5..4/5
 #include <Wire.h>
@@ -38,6 +41,12 @@ struct Row {
 };
 Row rows[2];
 uint32_t lastScroll = 0;
+int8_t curRow = -1;  // cursor de karaoke (-1 = apagado)
+uint8_t curCol = 0;
+
+void placeCursor() {
+  if (curRow >= 0) lcd->setCursor(curCol, curRow);
+}
 
 char inBuf[MAX_TEXT + 3];
 uint8_t inLen = 0;
@@ -56,8 +65,16 @@ uint8_t colPins[4] = { 5, 4, 3, 2 };
 const uint8_t CANDIDATES[] = { 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, A0, A1, A2, A3 };
 const uint8_t N_CAND = sizeof(CANDIDATES);
 
+#define HOLD_MS 600
+#define REPEAT_MS 250
 char lastKey = 0;
-uint32_t keyChangedAt = 0;
+uint32_t keyChangedAt = 0, pressedAt = 0, lastRepeat = 0;
+bool held = false;
+
+void sendKey(char kind, char k) {
+  Serial.print(kind);
+  Serial.println(k);
+}
 
 void keypadIdle() {
   for (uint8_t i = 0; i < 4; i++) {
@@ -93,10 +110,25 @@ void pollKeypad() {
   if (millis() - lastScan < 10) return;
   lastScan = millis();
   char k = scanKeypad();
-  if (k != lastKey && millis() - keyChangedAt > 40) {  // antirrebote
-    keyChangedAt = millis();
+  uint32_t now = millis();
+  if (k != lastKey && now - keyChangedAt > 40) {  // antirrebote
+    keyChangedAt = now;
+    if (lastKey) sendKey('R', lastKey);
     lastKey = k;
-    if (k) { Serial.print('K'); Serial.println(k); }
+    if (k) {
+      sendKey('P', k);
+      pressedAt = now;
+      held = false;
+    }
+  } else if (k && k == lastKey) {
+    if (!held && now - pressedAt >= HOLD_MS) {
+      held = true;
+      lastRepeat = now;
+      sendKey('H', k);
+    } else if (held && now - lastRepeat >= REPEAT_MS) {
+      lastRepeat = now;
+      sendKey('H', k);
+    }
   }
 }
 
@@ -157,6 +189,8 @@ void calibrate() {
   // Fila 1: teclas 1 2 3 A (comparten el pin de la fila 1, cada una una columna)
   // Columna 1: teclas 4 7 * (comparten el pin de la columna 1)
   const char seq[] = { '1', '2', '3', 'A', '4', '7', '*' };
+  curRow = -1;
+  lcd->noCursor();
   uint8_t pa[7], pb[7];
   for (uint8_t i = 0; i < 7; i++) {
     if (!waitKey(seq[i], pa[i], pb[i])) {
@@ -220,6 +254,7 @@ void drawRow(uint8_t r, uint8_t from) {
     uint8_t k = from + c;
     lcd->write(k < rows[r].len ? (uint8_t)rows[r].text[k] : ' ');
   }
+  placeCursor();
 }
 
 void setRow(uint8_t r, const char *s, uint8_t n) {
@@ -237,12 +272,36 @@ void lcdMsg(const char *l0, const char *l1) {
   setRow(1, l1, strlen(l1));
 }
 
+uint8_t hexVal(char c) {
+  if (c >= '0' && c <= '9') return c - '0';
+  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+  return 0;
+}
+
 void handleCommand(const char *cmd, uint8_t n) {
   if (n == 0) return;
   if (cmd[0] == '0' || cmd[0] == '1') {
     setRow(cmd[0] - '0', cmd + 1, n - 1);
   } else if (cmd[0] == 'L' && n >= 2) {
     if (cmd[1] == '0') lcd->noBacklight(); else lcd->backlight();
+  } else if (cmd[0] == 'G' && n >= 18 && cmd[1] >= '0' && cmd[1] <= '7') {
+    byte glyph[8];
+    for (uint8_t i = 0; i < 8; i++) glyph[i] = (hexVal(cmd[2 + 2 * i]) << 4) | hexVal(cmd[3 + 2 * i]);
+    lcd->createChar(cmd[1] - '0', glyph);
+    // createChar deja el puntero en la CGRAM: volver a la pantalla
+    if (curRow >= 0) placeCursor(); else lcd->setCursor(0, 0);
+  } else if (cmd[0] == 'U') {
+    if (n >= 4 && (cmd[1] == '0' || cmd[1] == '1')) {
+      curRow = cmd[1] - '0';
+      curCol = (cmd[2] - '0') * 10 + (cmd[3] - '0');
+      if (curCol >= COLS) curCol = COLS - 1;
+      lcd->cursor();
+      placeCursor();
+    } else {
+      curRow = -1;
+      lcd->noCursor();
+    }
   } else if (cmd[0] == 'C') {
     calibrate();
   } else if (cmd[0] == '?') {

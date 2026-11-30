@@ -83,3 +83,17 @@ def uninstall() -> str:
         f.unlink()
         return f"Borrado {f} (si esta corriendo: pkill -f lcd-lyrics)."
     return "No estaba registrado en el inicio."
+
+
+def is_installed() -> bool:
+    if sys.platform == "win32":
+        import winreg
+
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _RUN_KEY) as k:
+                winreg.QueryValueEx(k, APP)
+            return True
+        except OSError:
+            return False
+    f = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "autostart" / f"{APP}.desktop"
+    return f.exists()

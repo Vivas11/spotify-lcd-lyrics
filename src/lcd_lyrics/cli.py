@@ -555,7 +555,7 @@ def main(argv: list[str] | None = None) -> None:
     disk = None if args.no_cache else lyr.DiskCache(autostart.data_dir() / "lyrics")
 
     display = ConsoleDisplay() if args.no_lcd else SerialDisplay(args.port)
-    run(args.player, display, offset, mode, base_offset, karaoke=bool(saved.get("karaoke", True)),
+    run(args.player, display, offset, mode, base_offset, karaoke=bool(saved.get("karaoke", False)),
         tray=not args.no_tray, log_path=args.log, disk_cache=disk)
 
 

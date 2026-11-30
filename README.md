@@ -12,7 +12,7 @@ Spotify (escritorio) ──► lcd-lyrics (PC) ──► USB ──► Arduino �
 - Si una línea no cabe en la pantalla, se divide en varias pantallas que avanzan al ritmo de la canción.
 - Con `--mode dos` se ve la forma anterior: la línea actual arriba y la siguiente abajo, con scroll.
 - Los tiempos salen del propio Spotify. Si adelantas, retrocedes o pausas, la letra sigue la canción.
-- **Karaoke:** la palabra que se está cantando aparece subrayada. Si LRCLIB tiene el tiempo de cada palabra, el subrayado va exacto; si no, se calcula repartiendo la línea.
+- **Karaoke (opcional, apagado de fábrica):** la palabra que se está cantando aparece subrayada. Se activa manteniendo pulsada la tecla 2 o desde el icono de la bandeja. Si LRCLIB tiene el tiempo de cada palabra, el subrayado va exacto; si no, se calcula repartiendo la línea.
 - **Reloj:** con Spotify cerrado, el LCD muestra la hora y la fecha.
 - Al cambiar de canción se ven el título y el artista durante 3 segundos.
 - Las letras se guardan en el PC (unos 2 KB por canción, como máximo 5000 canciones), así que las que ya sonaron aparecen al instante y sin internet.

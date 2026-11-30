@@ -19,6 +19,7 @@ Spotify (escritorio) ──► lcd-lyrics (PC) ──► USB ──► Arduino �
 ## Qué necesitas
 
 - Arduino Uno, Nano o compatible (ATmega328P).
+- Opcional: un teclado de membrana 4x4 para cambiar de modo y controlar Spotify.
 - LCD 16x2 con módulo I2C PCF8574, en la dirección `0x27` o `0x3F`. El firmware detecta cuál de las dos es.
 - La app de **escritorio** de Spotify en el mismo PC, en Windows 10/11 o Linux. Si la música suena en el móvil, el programa no la ve.
 
@@ -30,6 +31,8 @@ Spotify (escritorio) ──► lcd-lyrics (PC) ──► USB ──► Arduino �
 | VCC       | 5V               |
 | SDA       | A4               |
 | SCL       | A5               |
+
+El teclado 4x4 (opcional) tiene 8 cables. Conéctalos a cualquier pin libre entre D2–D13 y A0–A3 (no uses D0/D1 ni A4/A5). El orden da igual, porque se averigua con la calibración (ver más abajo).
 
 Si la pantalla se enciende pero no ves letras, gira el potenciómetro azul del módulo I2C para subir el contraste.
 
@@ -89,7 +92,8 @@ lcd-lyrics [opciones]
 
   -p, --port PUERTO   puerto del Arduino (COM3, /dev/ttyUSB0...). Por defecto se detecta
   -o, --offset SEG    adelanta (+) o atrasa (-) la letra. Ej: --offset 0.5
-  -m, --mode una|dos  una: línea actual en las 2 filas (defecto); dos: actual + siguiente
+  -m, --mode MODO     una | dos | info | progreso (por defecto, el último elegido)
+  --calibrar-teclado  averigua los pines del teclado 4x4 y los guarda en el Arduino
   --player NOMBRE     reproductor a leer (por defecto: spotify)
   --no-lcd            muestra la letra en la consola, sin Arduino
   --list-ports        lista los puertos serie y sale
@@ -98,6 +102,32 @@ lcd-lyrics [opciones]
   --log ARCHIVO       escribe los mensajes en un archivo
   -V, --version
 ```
+
+### Teclado 4x4
+
+```
+┌───┬───┬───┬───┐   1  Letra: la línea actual en las 2 filas
+│ 1 │ 2 │ 3 │ A │   2  Letra: actual arriba, siguiente abajo
+├───┼───┼───┼───┤   3  Canción y artista
+│ 4 │ 5 │ 6 │ B │   A  Progreso: tiempo y barra
+├───┼───┼───┼───┤   4 / 5 / 6  Anterior / Play-Pausa / Siguiente
+│ 7 │ 8 │ 9 │ C │   7 / 9  Letra después / antes (0,25 s por pulsación)
+├───┼───┼───┼───┤   8  Quitar el ajuste de la letra
+│ * │ 0 │ # │ D │   B  Encender / apagar la luz
+└───┴───┴───┴───┘   0  Ver el modo y el ajuste actuales
+```
+
+Al pulsar una tecla, el LCD muestra durante 1,5 s qué cambió. El modo y el ajuste de la letra quedan guardados para la próxima vez. C, D, `*` y `#` están libres.
+
+**Calibración (una sola vez).** Así el programa averigua en qué pines está cada cable:
+
+```sh
+lcd-lyrics --calibrar-teclado
+```
+
+El LCD pide que pulses 1, 2, 3, A, 4, 7 y `*`. Con eso deduce las filas y las columnas y las guarda en la EEPROM del Arduino. Si no calibras, se usa la conexión de la mayoría de tutoriales: filas D9–D6, columnas D5–D2.
+
+Sin teclado también puedes probarlo: `lcd-lyrics --no-lcd` en Windows usa el teclado del PC (teclas 0-9, A-D).
 
 ### Arrancar solo al abrir Spotify
 
@@ -134,9 +164,12 @@ Mientras `lcd-lyrics` usa el puerto, el Monitor Serie del Arduino IDE tiene que 
 | `0<texto>` | Escribe en la fila de arriba (máx. 96 caracteres, con scroll) |
 | `1<texto>` | Escribe en la fila de abajo |
 | `L0` / `L1` | Apaga o enciende la luz de fondo |
+| `C` | Calibra el teclado (el Arduino responde `KEYPAD OK rows=… cols=…`) |
 | `?` | El Arduino responde `LCDLYRICS READY` |
 
-Caracteres propios: `\x01` = ñ, `\x02` = ♪, `\x03` = Ñ.
+El Arduino manda `K<tecla>` (por ejemplo, `K5`) cada vez que se pulsa una tecla del 4x4.
+
+Caracteres propios: `\x01` = ñ, `\x02` = ♪, `\x03` = Ñ, `\x04`–`\x07` = barra de 1/5 a 4/5, y `\xff` = bloque lleno.
 
 ## Desarrollo
 

@@ -13,6 +13,7 @@ Spotify (escritorio) ──► lcd-lyrics (PC) ──► USB ──► Arduino �
 - Con `--mode dos` se ve la forma anterior: la línea actual arriba y la siguiente abajo, con scroll.
 - Los tiempos salen del propio Spotify. Si adelantas, retrocedes o pausas, la letra sigue la canción.
 - Las tildes se muestran sin acento. La `ñ`, la `Ñ` y la nota musical `♪` son caracteres dibujados aparte.
+- **Japonés:** se muestra en katakana de media anchura, el que trae de fábrica la mayoría de estos LCD (ROM A00). Los kanji y el hiragana se cambian por su lectura usando el diccionario de [pykakasi](https://codeberg.org/miurahr/pykakasi), y cada palabra que empieza con kanji va separada por un espacio: `夜に駆ける` → `ﾖﾙﾆ ｶｹﾙ`. Si tu pantalla tiene la ROM europea (A02), en lugar de katakana verás otros símbolos.
 
 > Proyecto personal, sin relación con Spotify. Las letras vienen de [LRCLIB](https://lrclib.net), una base de datos libre. Al programa solo le llegan el artista, el título, el álbum y la duración de la canción.
 

@@ -147,3 +147,25 @@ def test_teclas_cambian_modo_ajuste_y_controlan_spotify(monkeypatch, tmp_path):
     assert p.vol == 0.9
     # El modo y el ajuste se guardan para la proxima vez
     assert cli.load_settings() == {"mode": "progreso", "offset": 0.0}
+
+
+def test_japones_a_katakana_de_media_anchura():
+    from lcd_lyrics.display import encode_lcd
+    from lcd_lyrics.layout import paginate
+
+    assert to_lcd("夜に駆ける") == "ﾖﾙﾆ ｶｹﾙ"
+    assert to_lcd("二人だけの空が広がる夜に") == "ﾌﾀﾘﾀﾞｹﾉ ｿﾗｶﾞ ﾋﾛｶﾞﾙ ﾖﾙﾆ"
+    assert to_lcd("ハローハロー 東京") == "ﾊﾛｰﾊﾛｰ ﾄｳｷｮｳ"
+    assert to_lcd("「さよなら」、パン。") == "｢ｻﾖﾅﾗ｣､ﾊﾟﾝ｡"
+    # Una segunda pasada no cambia nada (el texto ya convertido se respeta)
+    assert to_lcd(to_lcd("夜に駆ける")) == "ﾖﾙﾆ ｶｹﾙ"
+    # Bytes de la ROM A00: ﾖ=0xD6, ﾙ=0xD9, ﾆ=0xC6, ﾞ=0xDE
+    assert encode_lcd("ﾖﾙﾆ ｶﾞ") == bytes([0xD6, 0xD9, 0xC6, 0x20, 0xB6, 0xDE])
+    # Sigue funcionando con el espanol
+    assert encode_lcd(to_lcd("Mañana")) == b"Ma\x01ana"
+    for a, b in paginate("沈むように溶けてゆくように 二人だけの空が広がる夜に"):
+        assert len(a) <= 16 and len(b) <= 16
+    assert to_lcd("君が好き") == "ｷﾐｶﾞ ｽｷ"
+    assert to_lcd("笑えない君に") == "ﾜﾗｴﾅｲ ｷﾐﾆ"
+    assert to_lcd("あの人") == "ｱﾉ ﾋﾄ"
+    assert to_lcd("日が沈み出した") == "ﾋｶﾞ ｼｽﾞﾐ ﾀﾞｼﾀ"

@@ -8,6 +8,8 @@ import unicodedata
 import serial
 from serial.tools import list_ports
 
+from . import japanese
+
 BAUD = 115200
 MAX_TEXT = 96
 
@@ -30,17 +32,36 @@ _KNOWN_VIDS = {0x2341, 0x2A03, 0x1A86, 0x0403, 0x10C4}
 
 
 def to_lcd(text: str) -> str:
-    """Pasa texto Unicode al juego de caracteres del HD44780 (+ caracteres propios)."""
+    """Pasa texto Unicode al juego de caracteres del HD44780 (+ caracteres propios).
+    El japones queda en katakana de media anchura (U+FF61..U+FF9F); encode_lcd()
+    lo convierte a los bytes de la ROM A00."""
     out = []
-    for ch in text:
+    for ch in japanese.readings(text):
         if ch in _MAP:
             out.append(_MAP[ch])
-        elif 32 <= ord(ch) < 127 or ch in _LCD_CODES:
+        elif 32 <= ord(ch) < 127 or ch in _LCD_CODES or japanese.is_halfwidth_kana(ch):
             out.append(ch)
+        elif (kana := japanese.kana_to_half(ch)) is not None:
+            out.append(kana)
         else:
             base = unicodedata.normalize("NFKD", ch).encode("ascii", "ignore").decode()
+            base = "".join(_MAP.get(c, c) for c in base)
             out.append(base if base else "?")
     return "".join(out).rstrip()[:MAX_TEXT]
+
+
+def encode_lcd(text: str) -> bytes:
+    """Texto ya pasado por to_lcd() -> bytes para el LCD."""
+    out = bytearray()
+    for ch in text:
+        o = ord(ch)
+        if 0xFF61 <= o <= 0xFF9F:  # katakana de media anchura -> 0xA1..0xDF de la ROM
+            out.append(o - 0xFF61 + 0xA1)
+        elif o < 256:
+            out.append(o)
+        else:
+            out.append(ord("?"))
+    return bytes(out)
 
 
 def find_port() -> str | None:
@@ -162,7 +183,7 @@ class SerialDisplay(Display):
     def show(self, top: str, bottom: str) -> None:
         for i, text in enumerate((to_lcd(top), to_lcd(bottom))):
             if self._rows[i] != text:
-                if not self._write(f"{i}{text}\n".encode("latin-1", "replace")):
+                if not self._write(str(i).encode() + encode_lcd(text) + b"\n"):
                     return
                 self._rows[i] = text
 

@@ -41,8 +41,8 @@ jobs:
       - name: Binario (PyInstaller)
         shell: bash
         run: |
-          EXTRA=""
-          if [ "$RUNNER_OS" = "Windows" ]; then EXTRA="--collect-submodules winrt --collect-submodules pycaw"; fi
+          EXTRA="--collect-data pykakasi"
+          if [ "$RUNNER_OS" = "Windows" ]; then EXTRA="$EXTRA --collect-submodules winrt --collect-submodules pycaw"; fi
           python -m PyInstaller --onefile --console --name lcd-lyrics --paths src $EXTRA \
             --noconfirm src/lcd_lyrics/__main__.py
           ./dist/${{ matrix.exe }} --version

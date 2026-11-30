@@ -34,7 +34,7 @@ def to_lcd(text: str) -> str:
             continue
         base = unicodedata.normalize("NFKD", ch).encode("ascii", "ignore").decode()
         out.append(base if base else "?")
-    return " ".join("".join(out).split())[:MAX_TEXT]
+    return "".join(out).rstrip()[:MAX_TEXT]
 
 
 def find_port() -> str | None:
@@ -64,7 +64,8 @@ class ConsoleDisplay(Display):
         if (top, bottom) == self._last:
             return
         self._last = (top, bottom)
-        print(f"| {top}\n| {bottom}\n", flush=True)
+        back = str.maketrans({ENYE: "ñ", ENYE_UPPER: "Ñ", NOTE: "♪"})
+        print(f"|{top.translate(back):<16}|\n|{bottom.translate(back):<16}|\n", flush=True)
 
     def sleep(self) -> None:
         if self._last != "sleep":

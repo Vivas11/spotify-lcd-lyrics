@@ -10,7 +10,10 @@ import requests
 from serial.tools import list_ports
 
 from . import __version__, autostart, lyrics as lyr
-from .display import ConsoleDisplay, Display, SerialDisplay
+from .display import ConsoleDisplay, Display, SerialDisplay, to_lcd
+
+COLS = 16
+LAST_PAGE_SECONDS = 3.0  # duracion por pagina en la ultima linea de la cancion
 from .player import PlayerState, Track, create_player
 
 POLL = 0.1        # segundos entre lecturas con Spotify abierto
@@ -67,7 +70,7 @@ class LyricsCache:
             print(f"Letra de '{track.artist} - {track.title}': {what}", flush=True)
 
 
-def render(state: PlayerState | None, lyrics, offset: float) -> tuple[str, str]:
+def render(state: PlayerState | None, lyrics, offset: float, mode: str = "una") -> tuple[str, str]:
     if state is None:
         return "Spotify no esta", "reproduciendo"
     t = state.track
@@ -80,16 +83,122 @@ def render(state: PlayerState | None, lyrics, offset: float) -> tuple[str, str]:
     if lyrics.instrumental:
         return f"♪ {t.title}", "(instrumental)"
 
-    i = lyrics.index_at(state.position + offset)
+    pos = state.position + offset
+    i = lyrics.index_at(pos)
     lines = lyrics.lines
-    nxt = next((l for l in lines[i + 1:] if l), "") if i + 1 < len(lines) else ""
+
+    if mode == "dos":
+        nxt = next((l for l in lines[i + 1:] if l), "") if i + 1 < len(lines) else ""
+        if i < 0:
+            return f"♪ {t.title}", nxt
+        return lines[i] or "♪", nxt
+
+    # mode "una": solo la linea actual, ajustada a las dos filas
     if i < 0:
-        return f"♪ {t.title}", nxt
-    cur = lines[i] or "♪"
-    return cur, nxt
+        return f"♪ {t.title}", t.artist
+    if not lines[i]:
+        return center("♪"), ""
+    pages = paginate(lines[i])
+    if len(pages) == 1:
+        return pages[0]
+    start = lyrics.times[i]
+    end = lyrics.times[i + 1] if i + 1 < len(lyrics.times) else start + LAST_PAGE_SECONDS * len(pages)
+    # Cada pagina dura lo proporcional a su cantidad de letras
+    weights = [len(a) + len(b) for a, b in pages]
+    elapsed = (pos - start) / max(end - start, 0.1) * sum(weights)
+    for page, w in zip(pages, weights):
+        if elapsed < w:
+            return page
+        elapsed -= w
+    return pages[-1]
 
 
-def run(player_name: str, display: Display, offset: float) -> None:
+def center(s: str) -> str:
+    return " " * ((COLS - len(s)) // 2) + s if s else ""
+
+
+def wrap(text: str) -> list[str]:
+    """Corta el texto en filas de 16 caracteres sin partir palabras."""
+    rows: list[str] = []
+    cur = ""
+    for word in to_lcd(text).split():
+        while len(word) > COLS:  # palabra demasiado larga: se parte
+            if cur:
+                rows.append(cur)
+                cur = ""
+            rows.append(word[:COLS])
+            word = word[COLS:]
+        if not cur:
+            cur = word
+        elif len(cur) + 1 + len(word) <= COLS:
+            cur += " " + word
+        else:
+            rows.append(cur)
+            cur = word
+    if cur:
+        rows.append(cur)
+    return rows or [""]
+
+
+def _two_rows(words: list[str]) -> tuple[str, str] | None:
+    """Reparte las palabras en dos filas lo mas parejas posible (None si no caben)."""
+    text = " ".join(words)
+    if len(text) <= COLS:
+        return text, ""
+    best = None
+    for k in range(1, len(words)):
+        a, b = " ".join(words[:k]), " ".join(words[k:])
+        if len(a) <= COLS and len(b) <= COLS:
+            score = max(len(a), len(b)) - (3 if a[-1] in _PUNCT else 0)
+            if best is None or score < best[0]:
+                best = (score, a, b)
+    return (best[1], best[2]) if best else None
+
+
+_PUNCT = ",.;:?!"
+
+
+def _split_even(words: list[str], n: int) -> list[list[str]]:
+    """Divide las palabras en n trozos de longitud parecida, cortando mejor tras una coma o punto."""
+    ends, acc = [], 0
+    for w in words:
+        acc += len(w) + 1
+        ends.append(acc)  # longitud acumulada hasta la palabra i
+    cuts, start = [], 0
+    for k in range(1, n):
+        target = ends[-1] * k / n
+        best = None
+        for i in range(start, len(words) - (n - k)):  # cortar despues de la palabra i
+            cost = abs(ends[i] - target) - (5 if words[i][-1] in _PUNCT else 0)
+            if best is None or cost < best[0]:
+                best = (cost, i)
+        cuts.append(best[1])
+        start = best[1] + 1
+    chunks, prev = [], 0
+    for c in cuts:
+        chunks.append(words[prev:c + 1])
+        prev = c + 1
+    chunks.append(words[prev:])
+    return chunks
+
+
+def paginate(text: str) -> list[tuple[str, str]]:
+    """Reparte la linea en pantallas de 2x16, cada una con sus filas centradas."""
+    words = []
+    for w in to_lcd(text).split():  # palabras de mas de 16 letras se parten
+        words += [w[k:k + COLS] for k in range(0, len(w), COLS)]
+    if not words:
+        return [("", "")]
+    n = max(1, -(-len(wrap(text)) // 2))
+    while n <= len(words):
+        pages = [_two_rows(c) for c in _split_even(words, n)]
+        if all(pages):
+            return [(center(a), center(b)) for a, b in pages]
+        n += 1
+    return [(center(w), "") for w in words]
+
+
+def run(player_name: str, display: Display, offset: float, mode: str = "una") -> None:
     player = create_player(player_name)
     cache = LyricsCache()
     last_key = None
@@ -116,7 +225,7 @@ def run(player_name: str, display: Display, offset: float) -> None:
             if state.track.key != last_key:
                 last_key = state.track.key
                 print(f"Sonando: {state.track.artist} - {state.track.title}", flush=True)
-            display.show(*render(state, lyrics, offset))
+            display.show(*render(state, lyrics, offset, mode))
             time.sleep(POLL)
     except KeyboardInterrupt:
         pass
@@ -133,6 +242,9 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("-p", "--port", help="puerto serie del Arduino (COM3, /dev/ttyUSB0...). Por defecto se detecta")
     ap.add_argument("-o", "--offset", type=float, default=0.0,
                     help="adelanta (+) o atrasa (-) la letra, en segundos. Ej: --offset 0.5")
+    ap.add_argument("-m", "--mode", choices=["una", "dos"], default="una",
+                    help="una: la linea actual repartida en las dos filas (por defecto); "
+                         "dos: linea actual arriba y la siguiente abajo, con scroll")
     ap.add_argument("--player", default="spotify",
                     help="reproductor a leer (por defecto spotify)")
     ap.add_argument("--no-lcd", action="store_true", help="mostrar en la consola en vez de en el LCD")
@@ -163,6 +275,8 @@ def main(argv: list[str] | None = None) -> None:
             extra += ["--port", args.port]
         if args.offset:
             extra += ["--offset", str(args.offset)]
+        if args.mode != "una":
+            extra += ["--mode", args.mode]
         if args.player != "spotify":
             extra += ["--player", args.player]
         if single_instance_running():
@@ -180,7 +294,7 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(1)
 
     display = ConsoleDisplay() if args.no_lcd else SerialDisplay(args.port)
-    run(args.player, display, args.offset)
+    run(args.player, display, args.offset, args.mode)
 
 
 def single_instance_running() -> bool:

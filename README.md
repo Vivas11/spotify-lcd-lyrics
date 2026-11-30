@@ -8,8 +8,9 @@ Spotify (escritorio) ──► lcd-lyrics (PC) ──► USB ──► Arduino �
                               └─► lrclib.net (letras con tiempos)
 ```
 
-- **Fila de arriba:** la línea que se está cantando. Si no cabe, hace scroll.
-- **Fila de abajo:** la siguiente línea.
+- Se muestra **una línea de la letra a la vez**, repartida entre las dos filas (16 + 16 caracteres), cortada entre palabras y centrada. No hay scroll.
+- Si una línea no cabe en la pantalla, se divide en varias pantallas que avanzan al ritmo de la canción.
+- Con `--mode dos` se ve la forma anterior: la línea actual arriba y la siguiente abajo, con scroll.
 - Los tiempos salen del propio Spotify. Si adelantas, retrocedes o pausas, la letra sigue la canción.
 - Las tildes se muestran sin acento. La `ñ`, la `Ñ` y la nota musical `♪` son caracteres dibujados aparte.
 
@@ -88,6 +89,7 @@ lcd-lyrics [opciones]
 
   -p, --port PUERTO   puerto del Arduino (COM3, /dev/ttyUSB0...). Por defecto se detecta
   -o, --offset SEG    adelanta (+) o atrasa (-) la letra. Ej: --offset 0.5
+  -m, --mode una|dos  una: línea actual en las 2 filas (defecto); dos: actual + siguiente
   --player NOMBRE     reproductor a leer (por defecto: spotify)
   --no-lcd            muestra la letra en la consola, sin Arduino
   --list-ports        lista los puertos serie y sale

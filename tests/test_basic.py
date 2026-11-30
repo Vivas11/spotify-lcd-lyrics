@@ -14,14 +14,14 @@ def test_parse_lrc_orders_and_handles_multiple_stamps():
 
 def test_to_lcd_transliterates():
     assert to_lcd("¿Mañana canción?") == "Ma\x01ana cancion?"
-    assert to_lcd("ÑANDÚ  ♪") == "\x03ANDU \x02"
+    assert to_lcd("ÑANDÚ ♪  ") == "\x03ANDU \x02"
 
 
-def test_render_current_and_next_line():
+def test_modo_dos_linea_actual_y_siguiente():
     lyr = parse_lrc("[00:01.00]Uno\n[00:02.00]\n[00:03.00]Tres")
     st = PlayerState(Track("T", "A", "", 10), 2.5, True)
-    assert render(st, lyr, 0) == ("♪", "Tres")
-    assert render(st, lyr, -2) == ("♪ T", "Uno")
+    assert render(st, lyr, 0, "dos") == ("♪", "Tres")
+    assert render(st, lyr, -2, "dos") == ("♪ T", "Uno")
     assert render(None, None, 0)[0] == "Spotify no esta"
 
 
@@ -66,3 +66,20 @@ def test_run_sleeps_display_when_spotify_closes(monkeypatch):
     cli.run("spotify", d, 0)
     # Sin Spotify al principio no se toca la pantalla; al cerrarse se apaga una sola vez
     assert d.calls == ["show", "sleep"]
+
+
+def test_modo_una_ajusta_la_linea_a_las_dos_filas():
+    from lcd_lyrics.cli import paginate
+
+    assert paginate("Hola amigo") == [("   Hola amigo", "")]
+    assert [(a.strip(), b.strip()) for a, b in paginate("But you told a lie")] == [("But you", "told a lie")]
+    pages = paginate("Tranquilo, ya sé que estás en un lío")
+    assert [(a.strip(), b.strip()) for a, b in pages] == [("Tranquilo, ya se", ""), ("que estas", "en un lio")]
+
+    lyr = parse_lrc("[00:10.00]Hola amigo\n[00:12.00]Tranquilo, ya sé que estás en un lío\n[00:20.00]Fin")
+    st = lambda t: PlayerState(Track("T", "A", "", 30), t, True)
+    assert render(st(10.5), lyr, 0) == ("   Hola amigo", "")
+    assert render(st(12.1), lyr, 0) == pages[0]
+    assert render(st(19.5), lyr, 0) == pages[1]
+    for t in [x / 10 for x in range(100, 300)]:
+        assert all(len(r) <= 16 for r in render(st(t), lyr, 0))

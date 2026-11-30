@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "spotify-lcd-lyrics"
+dynamic = ["version"]
+description = "Letras de Spotify sincronizadas en un LCD 16x2 I2C con Arduino"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+dependencies = [
+    "pyserial>=3.5",
+    "requests>=2.31",
+    "winrt-runtime>=2.0; sys_platform == 'win32'",
+    "winrt-Windows.Foundation>=2.0; sys_platform == 'win32'",
+    "winrt-Windows.Media.Control>=2.0; sys_platform == 'win32'",
+    "jeepney>=0.8; sys_platform == 'linux'",
+]
+
+[project.scripts]
+lcd-lyrics = "lcd_lyrics.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "lcd_lyrics.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]

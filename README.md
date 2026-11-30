@@ -1,0 +1,138 @@
+# spotify-lcd-lyrics
+
+Muestra la letra de lo que suena en Spotify, sincronizada en tiempo real, en un LCD 16x2 I2C conectado a un Arduino.
+
+```
+Spotify (escritorio) ──► lcd-lyrics (PC) ──► USB ──► Arduino ──► LCD 16x2
+                              │
+                              └─► lrclib.net (letras con tiempos)
+```
+
+- **Fila de arriba:** la línea que se está cantando. Si no cabe, hace scroll.
+- **Fila de abajo:** la siguiente línea.
+- Los tiempos salen del propio Spotify. Si adelantas, retrocedes o pausas, la letra sigue la canción.
+- Las tildes se muestran sin acento. La `ñ`, la `Ñ` y la nota musical `♪` son caracteres dibujados aparte.
+
+> Proyecto personal, sin relación con Spotify. Las letras vienen de [LRCLIB](https://lrclib.net), una base de datos libre. Al programa solo le llegan el artista, el título, el álbum y la duración de la canción.
+
+## Qué necesitas
+
+- Arduino Uno, Nano o compatible (ATmega328P).
+- LCD 16x2 con módulo I2C PCF8574, en la dirección `0x27` o `0x3F`. El firmware detecta cuál de las dos es.
+- La app de **escritorio** de Spotify en el mismo PC, en Windows 10/11 o Linux. Si la música suena en el móvil, el programa no la ve.
+
+### Cableado
+
+| LCD (I2C) | Arduino Uno/Nano |
+|-----------|------------------|
+| GND       | GND              |
+| VCC       | 5V               |
+| SDA       | A4               |
+| SCL       | A5               |
+
+Si la pantalla se enciende pero no ves letras, gira el potenciómetro azul del módulo I2C para subir el contraste.
+
+## Instalación
+
+### 1. Firmware del Arduino
+
+Con el Arduino IDE:
+
+1. Instala la librería **LiquidCrystal I2C** (de Frank de Brabander) desde el gestor de librerías.
+2. Abre `firmware/lcd_lyrics/lcd_lyrics.ino` y cárgalo a la placa.
+
+Con `arduino-cli`:
+
+```sh
+arduino-cli lib install "LiquidCrystal I2C"
+arduino-cli compile -b arduino:avr:uno firmware/lcd_lyrics
+arduino-cli upload  -b arduino:avr:uno -p COM3 firmware/lcd_lyrics   # o /dev/ttyUSB0
+```
+
+En cada release también va `lcd_lyrics-atmega328p.hex`, ya compilado, por si prefieres cargarlo con `avrdude`.
+
+Al encender, la pantalla muestra `LCD Lyrics / Esperando PC...`.
+
+### 2. Programa del PC
+
+Descarga el archivo de tu sistema desde [Releases](../../releases):
+
+- **Windows:** `spotify-lcd-lyrics-vX.Y.Z-windows-x64.zip`. Descomprímelo y ejecuta `lcd-lyrics.exe`.
+- **Linux:** `spotify-lcd-lyrics-vX.Y.Z-linux-x64.tar.gz`:
+
+  ```sh
+  tar xzf spotify-lcd-lyrics-*-linux-x64.tar.gz
+  cd spotify-lcd-lyrics-*-linux-x64
+  ./lcd-lyrics
+  ```
+
+  En Linux tu usuario necesita permiso para usar el puerto serie (luego cierra sesión y vuelve a entrar):
+
+  ```sh
+  sudo usermod -aG dialout $USER     # en Arch: uucp
+  ```
+
+También puedes instalarlo desde el código fuente con Python 3.10 o posterior:
+
+```sh
+pip install .
+lcd-lyrics
+```
+
+## Uso
+
+Abre Spotify, pon una canción y ejecuta `lcd-lyrics`. El programa encuentra solo el puerto del Arduino.
+
+```
+lcd-lyrics [opciones]
+
+  -p, --port PUERTO   puerto del Arduino (COM3, /dev/ttyUSB0...). Por defecto se detecta
+  -o, --offset SEG    adelanta (+) o atrasa (-) la letra. Ej: --offset 0.5
+  --player NOMBRE     reproductor a leer (por defecto: spotify)
+  --no-lcd            muestra la letra en la consola, sin Arduino
+  --list-ports        lista los puertos serie y sale
+  -V, --version
+```
+
+Mientras `lcd-lyrics` usa el puerto, el Monitor Serie del Arduino IDE tiene que estar cerrado. Lo mismo al revés: para cargar otro sketch, primero cierra `lcd-lyrics`.
+
+## Problemas frecuentes
+
+| Problema | Solución |
+|----------|----------|
+| `Spotify no esta reproduciendo` | Usa la app de escritorio, no la web ni el móvil. En Windows, revisa que Spotify aparezca en el panel multimedia (el que sale al subir o bajar el volumen). |
+| `LCD no disponible` | Comprueba el cable USB. Indica el puerto a mano con `--port`. Cierra el Monitor Serie. |
+| La letra va desfasada | Usa `--offset 0.5` si va tarde, o `--offset -0.5` si va adelantada. |
+| Linux: la letra no sigue los saltos | Algunas versiones de Spotify para Linux siempre informan la posición `0`. En ese caso el programa lleva su propio reloj desde que empieza la canción, y no detecta los saltos dentro de ella. |
+| Sale el título en vez de la letra | LRCLIB no tiene letra sincronizada para esa canción. |
+
+## Protocolo serie
+
+115200 baudios, una orden por línea (`\n`):
+
+| Orden | Efecto |
+|-------|--------|
+| `0<texto>` | Escribe en la fila de arriba (máx. 96 caracteres, con scroll) |
+| `1<texto>` | Escribe en la fila de abajo |
+| `L0` / `L1` | Apaga o enciende la luz de fondo |
+| `?` | El Arduino responde `LCDLYRICS READY` |
+
+Caracteres propios: `\x01` = ñ, `\x02` = ♪, `\x03` = Ñ.
+
+## Desarrollo
+
+```sh
+pip install -r requirements.txt pytest pyinstaller
+PYTHONPATH=src python -m pytest tests
+PYTHONPATH=src python -m lcd_lyrics --no-lcd
+```
+
+Para publicar una release, sube un tag `vX.Y.Z`. GitHub Actions compila los binarios de Windows y Linux y el firmware, y los publica en la release:
+
+```sh
+git tag v0.1.0 && git push origin v0.1.0
+```
+
+## Licencia
+
+MIT

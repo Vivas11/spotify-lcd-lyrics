@@ -1,0 +1,104 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  app:
+    name: app (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows-x64
+            os: windows-latest
+            exe: lcd-lyrics.exe
+          - name: linux-x64
+            # glibc antiguo = el binario funciona en mas distros
+            os: ubuntu-22.04
+            exe: lcd-lyrics
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Dependencias
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller pytest
+      - name: Tests
+        env:
+          PYTHONPATH: src
+        run: python -m pytest -q tests
+      - name: Binario (PyInstaller)
+        shell: bash
+        run: |
+          EXTRA=""
+          if [ "$RUNNER_OS" = "Windows" ]; then EXTRA="--collect-submodules winrt"; fi
+          python -m PyInstaller --onefile --console --name lcd-lyrics --paths src $EXTRA \
+            --noconfirm src/lcd_lyrics/__main__.py
+          ./dist/${{ matrix.exe }} --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-${{ matrix.name }}
+          path: dist/${{ matrix.exe }}
+
+  firmware:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: arduino/setup-arduino-cli@v2
+      - name: Compilar firmware
+        run: |
+          arduino-cli core update-index
+          arduino-cli core install arduino:avr
+          arduino-cli lib install "LiquidCrystal I2C"
+          arduino-cli compile -b arduino:avr:uno --output-dir out firmware/lcd_lyrics
+          cp out/lcd_lyrics.ino.hex lcd_lyrics-atmega328p.hex
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firmware
+          path: lcd_lyrics-atmega328p.hex
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [app, firmware]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Empaquetar
+        run: |
+          VER="${GITHUB_REF_NAME}"
+          for target in windows-x64 linux-x64; do
+            d="spotify-lcd-lyrics-${VER}-${target}"
+            mkdir -p "$d/firmware/lcd_lyrics"
+            cp artifacts/app-${target}/* "$d/"
+            cp firmware/lcd_lyrics/lcd_lyrics.ino "$d/firmware/lcd_lyrics/"
+            cp artifacts/firmware/lcd_lyrics-atmega328p.hex "$d/firmware/"
+            cp README.md LICENSE "$d/"
+            if [ "$target" = "windows-x64" ]; then
+              zip -r "$d.zip" "$d"
+            else
+              chmod +x "$d/lcd-lyrics"
+              tar czf "$d.tar.gz" "$d"
+            fi
+          done
+          sha256sum *.zip *.tar.gz > SHA256SUMS.txt
+      - uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            *.zip
+            *.tar.gz
+            SHA256SUMS.txt
